@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CameraTranslate</string>
+    <string name="source_auto">Rileva lingua</string>
+    <string name="swap_languages">Scambia lingue</string>
+    <string name="freeze">Blocca</string>
+    <string name="resume">Riprendi</string>
+    <string name="status_permission_denied">Serve il permesso fotocamera per usare l\'app.</string>
+    <string name="status_detecting">Rilevamento lingua…</string>
+    <string name="status_downloading">Scaricamento modello %1$s → %2$s…</string>
+    <string name="status_translation_error">Errore di traduzione: %1$s</string>
+    <string name="status_camera_error">Errore fotocamera: %1$s</string>
+</resources>
