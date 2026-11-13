@@ -2,30 +2,38 @@ package com.lb.cameratranslate
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Matrix
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import android.view.View
+import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
-import android.widget.ImageView
+import android.widget.Toast
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updateLayoutParams
+import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import com.lb.cameratranslate.camera.FrameResult
 import com.lb.cameratranslate.camera.TextAnalyzer
 import com.lb.cameratranslate.databinding.ActivityMainBinding
 import com.lb.cameratranslate.overlay.OverlayMapper
 import com.lb.cameratranslate.overlay.OverlayView
+import com.lb.cameratranslate.overlay.ViewTransform
 import com.lb.cameratranslate.translate.Languages
 import com.lb.cameratranslate.translate.TranslationEngine
 import kotlinx.coroutines.launch
@@ -40,9 +48,10 @@ import kotlin.math.max
  * Pipeline: CameraX → [TextAnalyzer] (OCR, ~3 volte al secondo) → [TranslationEngine] (con cache)
  * → [OverlayView] (testo tradotto disegnato sopra l'originale).
  *
- * Le coordinate dei blocchi arrivano nello spazio del buffer immagine; per portarle sullo schermo si usa
- * buffer → sensore (inversa di `ImageInfo.sensorToBufferTransformMatrix`) → view (`PreviewView.sensorToViewTransform`).
- * In questo modo rotazione, scala e crop dell'anteprima sono gestiti da CameraX e non a mano.
+ * Allineamento: Preview e ImageAnalysis sono legati con il ViewPort della PreviewView, quindi CameraX
+ * ritaglia il frame di analisi esattamente sull'area visibile. Il [TextAnalyzer] applica quel ritaglio,
+ * e da lì basta una scala ([ViewTransform.centerCrop]) per portare le coordinate OCR sullo schermo.
+ * Il fermo immagine è disegnato dall'[OverlayView] con la stessa trasformazione delle traduzioni.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -56,7 +65,7 @@ class MainActivity : AppCompatActivity() {
     private var detectedLanguage: String? = null
 
     private var lastFrame: FrameResult? = null
-    private var lastBufferToView: Matrix? = null
+    private var lastTransform: ViewTransform? = null
     private var lastNonEmptyAt = 0L
     private var previousItems: Map<String, OverlayView.Item> = emptyMap()
     private val inFlight = HashSet<String>()
@@ -67,9 +76,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        applyWindowInsets()
 
         analysisExecutor = Executors.newSingleThreadExecutor()
         analyzer = TextAnalyzer(onResult = ::onFrame)
@@ -83,6 +94,14 @@ class MainActivity : AppCompatActivity() {
 
         setupLanguageSelectors()
         binding.freezeButton.setOnClickListener { setFrozen(!frozen) }
+        // Pressione lunga: mostra/nasconde i contorni grezzi dell'OCR, utile per verificare l'allineamento.
+        binding.freezeButton.setOnLongClickListener {
+            binding.overlay.showOutlines = !binding.overlay.showOutlines
+            val msg = if (binding.overlay.showOutlines) R.string.outlines_on else R.string.outlines_off
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            render()
+            true
+        }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
@@ -101,21 +120,33 @@ class MainActivity : AppCompatActivity() {
     // ---------------------------------------------------------------- Fotocamera
 
     private fun startCamera() {
+        // Il ViewPort dipende dalle dimensioni della PreviewView: si aspetta che sia misurata.
+        binding.previewView.post { bindCameraUseCases() }
+    }
+
+    private fun bindCameraUseCases() {
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
             try {
                 val provider = providerFuture.get()
 
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = binding.previewView.surfaceProvider
-                }
+                // Stesso formato 4:3 per anteprima e analisi: entrambe usano tutto il sensore.
+                val preview = Preview.Builder()
+                    .setResolutionSelector(
+                        ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                            .build()
+                    )
+                    .build()
+                    .also { it.surfaceProvider = binding.previewView.surfaceProvider }
 
                 val analysis = ImageAnalysis.Builder()
                     // Risoluzione sufficiente per leggere testo piccolo senza appesantire l'OCR.
                     .setResolutionSelector(
                         ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                             .setResolutionStrategy(
-                                ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                                ResolutionStrategy(Size(1600, 1200), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
                             )
                             .build()
                     )
@@ -126,8 +157,15 @@ class MainActivity : AppCompatActivity() {
                     .build()
                     .also { it.setAnalyzer(analysisExecutor, analyzer) }
 
+                // Il ViewPort fa sì che il cropRect dell'analisi corrisponda a ciò che mostra la PreviewView.
+                val group = UseCaseGroup.Builder()
+                    .addUseCase(preview)
+                    .addUseCase(analysis)
+                    .apply { binding.previewView.viewPort?.let(::setViewPort) }
+                    .build()
+
                 provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, group)
             } catch (e: Exception) {
                 Log.e(TAG, "Impossibile avviare la fotocamera", e)
                 showStatus(getString(R.string.status_camera_error, e.message ?: e.javaClass.simpleName))
@@ -141,10 +179,10 @@ class MainActivity : AppCompatActivity() {
     private fun onFrame(frame: FrameResult) {
         if (frozen || isDestroyed) return
 
-        val sensorToView = binding.previewView.sensorToViewTransform ?: return
-        val bufferToView = Matrix()
-        if (!frame.sensorToBuffer.invert(bufferToView)) return
-        bufferToView.postConcat(sensorToView)
+        val viewWidth = binding.overlay.width
+        val viewHeight = binding.overlay.height
+        if (viewWidth == 0 || viewHeight == 0) return
+        val transform = ViewTransform.centerCrop(frame.bitmap.width, frame.bitmap.height, viewWidth, viewHeight)
 
         val now = SystemClock.elapsedRealtime()
         if (frame.blocks.isEmpty()) {
@@ -157,7 +195,7 @@ class MainActivity : AppCompatActivity() {
         }
         lastNonEmptyAt = now
         lastFrame = frame
-        lastBufferToView = bufferToView
+        lastTransform = transform
 
         if (sourceLanguage == Languages.AUTO) detectSourceLanguage(frame)
         render()
@@ -184,10 +222,16 @@ class MainActivity : AppCompatActivity() {
     /** Ridisegna l'overlay a partire dall'ultimo frame, usando le traduzioni già in cache. */
     private fun render() {
         val frame = lastFrame ?: return
-        val matrix = lastBufferToView ?: return
+        val transform = lastTransform ?: return
+        val outlines = if (binding.overlay.showOutlines) {
+            frame.blocks.map { OverlayMapper.outline(it, transform) }
+        } else {
+            emptyList()
+        }
         val source = currentSource()
         if (source == null) {
             showStatus(getString(R.string.status_detecting))
+            binding.overlay.submit(emptyList(), outlines)
             return
         }
         hideStatus()
@@ -200,10 +244,10 @@ class MainActivity : AppCompatActivity() {
                 requestTranslation(block.text, source, target)
                 continue
             }
-            items += smooth(OverlayMapper.toItem(block, translated, matrix, frame.bitmap))
+            items += smooth(OverlayMapper.toItem(block, translated, transform, frame.bitmap))
         }
         previousItems = items.associateBy { it.key }
-        binding.overlay.submit(items)
+        binding.overlay.submit(items, outlines)
     }
 
     /**
@@ -244,15 +288,11 @@ class MainActivity : AppCompatActivity() {
     private fun setFrozen(freeze: Boolean) {
         if (freeze) {
             val frame = lastFrame ?: return
-            val matrix = lastBufferToView ?: return
-            // Mostriamo proprio il frame analizzato, con la stessa matrice dell'overlay: allineamento esatto.
-            binding.frozenImage.scaleType = ImageView.ScaleType.MATRIX
-            binding.frozenImage.imageMatrix = matrix
-            binding.frozenImage.setImageBitmap(frame.bitmap)
-            binding.frozenImage.visibility = View.VISIBLE
+            val transform = lastTransform ?: return
+            // Mostriamo proprio il frame analizzato, con la stessa trasformazione dell'overlay: allineamento esatto.
+            binding.overlay.showFrozen(frame.bitmap, transform)
         } else {
-            binding.frozenImage.visibility = View.GONE
-            binding.frozenImage.setImageDrawable(null)
+            binding.overlay.clearFrozen()
         }
         frozen = freeze
         analyzer.paused = freeze
@@ -297,6 +337,27 @@ class MainActivity : AppCompatActivity() {
     private fun onSelected(block: (Int) -> Unit) = object : AdapterView.OnItemSelectedListener {
         override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = block(position)
         override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+    }
+
+    // ---------------------------------------------------------------- Barre di sistema
+
+    /**
+     * Da Android 15 (targetSdk 35) l'app è sempre edge-to-edge: le viste vanno spostate a mano fuori
+     * dalla barra di stato e da quella di navigazione. L'anteprima resta a tutto schermo.
+     */
+    private fun applyWindowInsets() {
+        val bar = binding.languageBar
+        val barLeft = bar.paddingLeft
+        val barRight = bar.paddingRight
+        val barBottom = bar.paddingBottom
+        val statusTop = (binding.statusText.layoutParams as ViewGroup.MarginLayoutParams).topMargin
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            bar.updatePadding(left = barLeft + bars.left, right = barRight + bars.right, bottom = barBottom + bars.bottom)
+            binding.statusText.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = statusTop + bars.top }
+            insets
+        }
     }
 
     // ---------------------------------------------------------------- Stato

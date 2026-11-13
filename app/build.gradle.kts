@@ -54,4 +54,6 @@ dependencies {
     implementation(libs.mlkit.text.recognition)
     implementation(libs.mlkit.language.id)
     implementation(libs.mlkit.translate)
+
+    testImplementation(libs.junit)
 }

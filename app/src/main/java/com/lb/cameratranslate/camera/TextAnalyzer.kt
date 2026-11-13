@@ -1,6 +1,7 @@
 package com.lb.cameratranslate.camera
 
-import android.graphics.Matrix
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.SystemClock
 import android.util.Log
 import androidx.camera.core.ImageAnalysis
@@ -19,6 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Richiede che l'ImageAnalysis sia configurato con formato RGBA_8888 e rotazione dell'output abilitata,
  * così il bitmap è già "dritto" e le coordinate dei blocchi coincidono con i pixel del bitmap.
+ * Per l'allineamento con l'anteprima l'ImageAnalysis va legato insieme alla Preview con il ViewPort
+ * della PreviewView (vedi MainActivity.startCamera).
  */
 class TextAnalyzer(
     private val minIntervalMs: Long = 350L,
@@ -45,8 +48,7 @@ class TextAnalyzer(
         lastRunAt = now
         busy.set(true)
 
-        val bitmap = image.toBitmap()
-        val sensorToBuffer = Matrix(image.imageInfo.sensorToBufferTransformMatrix)
+        val bitmap = visibleBitmap(image)
         val timestamp = image.imageInfo.timestamp / 1_000_000
         image.close() // libera subito il buffer: da qui in avanti lavoriamo sul bitmap
 
@@ -58,13 +60,28 @@ class TextAnalyzer(
                     if (content.isEmpty()) return@mapNotNull null
                     RecognizedBlock(content, box, block.cornerPoints)
                 }
-                onResult(FrameResult(bitmap, sensorToBuffer, blocks, timestamp))
+                onResult(FrameResult(bitmap, blocks, timestamp))
             }
             .addOnFailureListener(onError)
             .addOnCompleteListener { busy.set(false) }
     }
 
     fun close() = recognizer.close()
+
+    /**
+     * Converte il frame in bitmap e lo ritaglia sul cropRect.
+     *
+     * Con anteprima e analisi legate allo stesso ViewPort, CameraX imposta il cropRect dell'analisi
+     * sull'area mostrata dalla PreviewView (già espresso nelle coordinate del buffer ruotato).
+     * Ritagliando qui, il bitmap coincide con ciò che vede l'utente e l'OCR lavora solo su quell'area.
+     */
+    private fun visibleBitmap(image: ImageProxy): Bitmap {
+        val full = image.toBitmap()
+        val crop = Rect(image.cropRect)
+        if (crop.isEmpty || !crop.intersect(0, 0, full.width, full.height)) return full
+        if (crop.width() == full.width && crop.height() == full.height) return full
+        return Bitmap.createBitmap(full, crop.left, crop.top, crop.width(), crop.height())
+    }
 
     private companion object {
         const val TAG = "TextAnalyzer"

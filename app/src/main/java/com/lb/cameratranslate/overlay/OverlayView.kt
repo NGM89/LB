@@ -1,8 +1,12 @@
 package com.lb.cameratranslate.overlay
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.text.Layout
 import android.text.StaticLayout
@@ -14,6 +18,9 @@ import kotlin.math.max
 
 /**
  * Disegna il testo tradotto sopra il testo originale.
+ *
+ * In modalità fermo immagine disegna anche il frame congelato, con la stessa [ViewTransform] usata
+ * per le traduzioni: frame e testo sono sullo stesso canvas, quindi l'allineamento è garantito.
  *
  * Ogni [Item] è un rettangolo (eventualmente ruotato) in coordinate della view: viene riempito con il colore
  * di sfondo campionato dal frame, così da "cancellare" l'originale, e il testo tradotto viene adattato
@@ -42,6 +49,24 @@ class OverlayView @JvmOverloads constructor(
     )
 
     private var items: List<Item> = emptyList()
+    private var frozenBitmap: Bitmap? = null
+    private val frozenMatrix = Matrix()
+    private var outlines: List<FloatArray> = emptyList()
+
+    /** Se true disegna anche i contorni grezzi restituiti dall'OCR, per verificare l'allineamento. */
+    var showOutlines: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.RED
+        strokeWidth = 2f * resources.displayMetrics.density
+    }
+    private val outlinePath = Path()
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { isSubpixelText = true }
@@ -50,15 +75,33 @@ class OverlayView @JvmOverloads constructor(
     private val cornerRadius = 4f * resources.displayMetrics.density
     private val minTextSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 7f, resources.displayMetrics)
 
-    fun submit(newItems: List<Item>) {
+    /**
+     * @param newOutlines per ogni blocco riconosciuto, i quattro vertici (x0,y0,…,x3,y3) in coordinate della vista.
+     */
+    fun submit(newItems: List<Item>, newOutlines: List<FloatArray> = emptyList()) {
         items = newItems
+        outlines = newOutlines
         invalidate()
     }
 
     fun clear() = submit(emptyList())
 
+    /** Mostra un frame congelato sotto le traduzioni. */
+    fun showFrozen(bitmap: Bitmap, transform: ViewTransform) {
+        frozenBitmap = bitmap
+        frozenMatrix.setScale(transform.scale, transform.scale)
+        frozenMatrix.postTranslate(transform.dx, transform.dy)
+        invalidate()
+    }
+
+    fun clearFrozen() {
+        frozenBitmap = null
+        invalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        frozenBitmap?.let { canvas.drawBitmap(it, frozenMatrix, bitmapPaint) }
         for (item in items) {
             canvas.save()
             canvas.translate(item.cx, item.cy)
@@ -76,6 +119,17 @@ class OverlayView @JvmOverloads constructor(
             layout.draw(canvas)
 
             canvas.restore()
+        }
+        if (showOutlines) {
+            for (pts in outlines) {
+                outlinePath.reset()
+                outlinePath.moveTo(pts[0], pts[1])
+                outlinePath.lineTo(pts[2], pts[3])
+                outlinePath.lineTo(pts[4], pts[5])
+                outlinePath.lineTo(pts[6], pts[7])
+                outlinePath.close()
+                canvas.drawPath(outlinePath, outlinePaint)
+            }
         }
     }
 

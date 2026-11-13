@@ -2,7 +2,6 @@ package com.lb.cameratranslate.overlay
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.Rect
 import androidx.core.graphics.ColorUtils
 import com.lb.cameratranslate.camera.RecognizedBlock
@@ -10,7 +9,7 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 /**
- * Converte un [RecognizedBlock] (coordinate del buffer) in un [OverlayView.Item] (coordinate della view),
+ * Converte un [RecognizedBlock] (coordinate del bitmap) in un [OverlayView.Item] (coordinate della view),
  * calcolando anche i colori da usare.
  */
 object OverlayMapper {
@@ -18,7 +17,7 @@ object OverlayMapper {
     fun toItem(
         block: RecognizedBlock,
         translated: String,
-        bufferToView: Matrix,
+        transform: ViewTransform,
         frame: Bitmap,
     ): OverlayView.Item {
         val background = sampleBackground(frame, block.box)
@@ -41,7 +40,7 @@ object OverlayMapper {
                 b.left.toFloat(), b.bottom.toFloat(),
             )
         }
-        bufferToView.mapPoints(pts)
+        transform.mapPoints(pts)
 
         // Dai quattro vertici proiettati si ricavano centro, lati e inclinazione del rettangolo.
         val cx = (pts[0] + pts[2] + pts[4] + pts[6]) / 4f
@@ -60,6 +59,25 @@ object OverlayMapper {
             backgroundColor = background,
             textColor = foreground,
         )
+    }
+
+    /** I quattro vertici del blocco così come li ha restituiti l'OCR, proiettati sulla vista (per il debug). */
+    fun outline(block: RecognizedBlock, transform: ViewTransform): FloatArray {
+        val c = block.corners
+        val b = block.box
+        val pts = if (c != null && c.size == 4) {
+            floatArrayOf(
+                c[0].x.toFloat(), c[0].y.toFloat(), c[1].x.toFloat(), c[1].y.toFloat(),
+                c[2].x.toFloat(), c[2].y.toFloat(), c[3].x.toFloat(), c[3].y.toFloat(),
+            )
+        } else {
+            floatArrayOf(
+                b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.top.toFloat(),
+                b.right.toFloat(), b.bottom.toFloat(), b.left.toFloat(), b.bottom.toFloat(),
+            )
+        }
+        transform.mapPoints(pts)
+        return pts
     }
 
     /**

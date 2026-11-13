@@ -1,11 +1,10 @@
 package com.lb.cameratranslate.camera
 
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.graphics.Point
 import android.graphics.Rect
 
-/** Un blocco di testo riconosciuto, in coordinate del buffer immagine (pixel del [FrameResult.bitmap]). */
+/** Un blocco di testo riconosciuto, in coordinate del [FrameResult.bitmap]. */
 data class RecognizedBlock(
     val text: String,
     /** Rettangolo allineato agli assi che contiene il blocco. */
@@ -17,13 +16,11 @@ data class RecognizedBlock(
 /**
  * Risultato dell'OCR su un frame.
  *
- * @property bitmap il frame analizzato, già ruotato in verticale (serve per campionare i colori e per il fermo immagine).
- * @property sensorToBuffer matrice sensore → buffer fornita da CameraX; combinata con
- *   `PreviewView.sensorToViewTransform` permette di proiettare i blocchi sullo schermo.
+ * @property bitmap il frame analizzato, già ruotato in verticale e ritagliato sull'area visibile
+ *   nell'anteprima: scalarlo per riempire la vista lo sovrappone esattamente a ciò che l'utente vede.
  */
 class FrameResult(
     val bitmap: Bitmap,
-    val sensorToBuffer: Matrix,
     val blocks: List<RecognizedBlock>,
     val timestampMs: Long,
 )

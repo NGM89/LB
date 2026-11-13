@@ -7,14 +7,14 @@ nessuna chiave API, nessun server. È il punto di partenza per la versione iOS i
 ## Come funziona
 
 ```
-CameraX (Preview + ImageAnalysis)
+CameraX (Preview + ImageAnalysis legati allo stesso ViewPort della PreviewView)
         │  frame RGBA già ruotato, max ~3 al secondo
         ▼
-TextAnalyzer ── ML Kit Text Recognition ──▶ blocchi di testo + rettangoli (coordinate del buffer)
-        │
+TextAnalyzer ── ritaglio sul cropRect (= area visibile) ── ML Kit Text Recognition
+        │  blocchi di testo + rettangoli in pixel del bitmap ritagliato
         ▼
 MainActivity.onFrame
-   ├─ buffer → sensore → schermo  (inversa di sensorToBufferTransformMatrix × sensorToViewTransform)
+   ├─ bitmap → schermo  (ViewTransform.centerCrop: una scala, offset ~0)
    ├─ TranslationEngine.detectLanguage   (se la lingua sorgente è "Rileva lingua")
    ├─ TranslationEngine.cached / translate  (ML Kit Translation, cache LRU, modelli scaricati on demand)
    └─ OverlayMapper.toItem  (centro, lati, inclinazione, colore di sfondo campionato dal frame)
@@ -29,22 +29,29 @@ File principali:
 | --- | --- |
 | `app/src/main/java/com/lb/cameratranslate/MainActivity.kt` | Avvio fotocamera, orchestrazione della pipeline, fermo immagine, selettori lingua |
 | `camera/TextAnalyzer.kt` | Analyzer CameraX: throttling dei frame e OCR con ML Kit |
-| `camera/FrameResult.kt` | Risultato di un frame: bitmap, matrice sensore→buffer, blocchi riconosciuti |
+| `camera/FrameResult.kt` | Risultato di un frame: bitmap dell'area visibile e blocchi riconosciuti |
 | `translate/TranslationEngine.kt` | Traduzione on-device con cache, download modelli, identificazione lingua |
 | `translate/Languages.kt` | Lingue proposte nei selettori |
+| `overlay/ViewTransform.kt` | Trasformazione bitmap → schermo (Kotlin puro, coperta da unit test) |
 | `overlay/OverlayMapper.kt` | Proiezione dei blocchi sullo schermo e scelta dei colori |
-| `overlay/OverlayView.kt` | Disegno dell'overlay con adattamento del font al box |
+| `overlay/OverlayView.kt` | Disegno di fermo immagine, traduzioni e contorni OCR di debug |
 
 Scelte da conoscere:
 
 - **Coordinate.** `ImageAnalysis` è configurato con `setOutputImageRotationEnabled(true)` e formato RGBA,
-  quindi il bitmap è già verticale e i rettangoli dell'OCR sono in pixel del bitmap. La proiezione sullo
-  schermo usa le matrici fornite da CameraX e PreviewView, così rotazione, scala e crop dell'anteprima
-  sono sempre coerenti anche se preview e analisi hanno aspect ratio diversi.
+  quindi il bitmap è già verticale. Preview e analisi sono legati in un `UseCaseGroup` con il `ViewPort`
+  della PreviewView: CameraX imposta il `cropRect` dell'analisi esattamente sull'area mostrata a schermo.
+  Il bitmap viene ritagliato su quel rettangolo, quindi per proiettare l'OCR basta una scala uniforme.
+  Una prima versione combinava le matrici sensore→buffer e sensore→vista: sul telefono la traduzione
+  finiva spostata, e questo approccio più semplice elimina quella dipendenza.
 - **Stabilità.** OCR al massimo ogni 350 ms, cache delle traduzioni per stringa, interpolazione della
   posizione dei box fra un frame e l'altro, e l'overlay resta visibile per 700 ms se un frame non trova testo.
-- **Fermo immagine.** Il pulsante "Blocca" mostra l'ultimo frame analizzato con la stessa matrice
-  dell'overlay, quindi l'allineamento è esatto e le traduzioni ancora in corso compaiono appena pronte.
+- **Fermo immagine.** Il pulsante "Blocca" fa disegnare all'overlay l'ultimo frame analizzato, sullo stesso
+  canvas e con la stessa trasformazione delle traduzioni: l'allineamento è garantito per costruzione.
+- **Debug allineamento.** Una pressione lunga su "Blocca" mostra in rosso i contorni grezzi restituiti dall'OCR.
+  Se i contorni non coincidono con il testo, il problema è nella proiezione e non nella traduzione.
+- **Barre di sistema.** Con targetSdk 35 l'app è sempre edge-to-edge su Android 15: la barra delle lingue e
+  il messaggio di stato vengono spostati con i window insets, l'anteprima resta a tutto schermo.
 - **Colori.** Lo sfondo di ogni box è la media dei pixel lungo il perimetro del rettangolo (quasi solo sfondo,
   pochissimo inchiostro); il testo è bianco o nero in base alla luminanza.
 - **OCR.** Il riconoscitore è quello per alfabeto latino. Per cinese, giapponese, coreano o devanagari ML Kit
@@ -57,6 +64,7 @@ e un telefono fisico con Android 8.0+ (l'emulatore non ha una fotocamera utile).
 
 ```bash
 export ANDROID_HOME=/percorso/android-sdk     # oppure crea local.properties con sdk.dir=...
+./gradlew :app:testDebugUnitTest              # unit test della trasformazione delle coordinate
 ./gradlew :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -86,10 +94,10 @@ L'architettura si trasferisce uno a uno; cambiano solo i framework.
 | ML Kit Text Recognition | Vision `VNRecognizeTextRequest` (livello `.accurate`, `usesLanguageCorrection`) |
 | ML Kit Language Identification | `NLLanguageRecognizer` (Natural Language) |
 | ML Kit Translation | Framework `Translation` (iOS 17.4+, `TranslationSession`) oppure ML Kit per iOS via CocoaPods |
-| `sensorToBuffer` × `sensorToView` | `AVCaptureVideoPreviewLayer.layerRectConverted(fromMetadataOutputRect:)` sulle `boundingBox` normalizzate di Vision |
+| `ViewPort` + `ViewTransform.centerCrop` | `AVCaptureVideoPreviewLayer` con `.resizeAspectFill` e `layerRectConverted(fromMetadataOutputRect:)` sulle `boundingBox` normalizzate di Vision |
 | `OverlayView` (Canvas, StaticLayout) | `UIView` custom con `draw(_:)` e `NSAttributedString`, oppure `CATextLayer` per blocco |
 | `TranslationEngine` con `LruCache` + coroutine | `actor` Swift con `NSCache` + `async/await` |
-| Fermo immagine con `ImageView` + matrice | `UIImageView` con l'ultima `CVPixelBuffer` convertita in `UIImage` |
+| Fermo immagine disegnato nell'`OverlayView` | Stessa `UIView` dell'overlay che disegna l'ultima `CVPixelBuffer` convertita in `UIImage` |
 
 Attenzione: Vision restituisce le bounding box normalizzate (0…1) con origine in basso a sinistra, quindi
 l'asse Y va invertito prima di convertire in coordinate del layer.

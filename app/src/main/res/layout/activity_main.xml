@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@android:color/black">
 
-    <!-- Anteprima live della fotocamera -->
+    <!-- Anteprima live della fotocamera, a tutto schermo anche dietro le barre di sistema -->
     <androidx.camera.view.PreviewView
         android:id="@+id/previewView"
         android:layout_width="match_parent"
@@ -13,16 +14,8 @@
         app:implementationMode="performance"
         app:scaleType="fillCenter" />
 
-    <!-- Fermo immagine: mostra l'ultimo frame analizzato con la stessa trasformazione dell'overlay -->
-    <ImageView
-        android:id="@+id/frozenImage"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:contentDescription="@null"
-        android:scaleType="matrix"
-        android:visibility="gone" />
-
-    <!-- Testo tradotto disegnato sopra l'originale -->
+    <!-- Testo tradotto sopra l'originale; in fermo immagine disegna anche il frame congelato.
+         Deve avere esattamente le stesse dimensioni della PreviewView. -->
     <com.lb.cameratranslate.overlay.OverlayView
         android:id="@+id/overlay"
         android:layout_width="match_parent"
@@ -41,43 +34,52 @@
         android:textSize="14sp"
         android:visibility="gone" />
 
-    <Button
-        android:id="@+id/freezeButton"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="80dp"
-        android:minWidth="140dp"
-        android:text="@string/freeze" />
-
     <LinearLayout
+        android:id="@+id/bottomContainer"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="@color/bar_background"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="8dp"
-        android:paddingVertical="6dp">
+        android:orientation="vertical">
 
-        <Spinner
-            android:id="@+id/sourceSpinner"
-            android:layout_width="0dp"
+        <Button
+            android:id="@+id/freezeButton"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1" />
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="16dp"
+            android:minWidth="140dp"
+            android:text="@string/freeze" />
 
-        <ImageButton
-            android:id="@+id/swapButton"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/swap_languages"
-            android:src="@drawable/ic_swap" />
-
-        <Spinner
-            android:id="@+id/targetSpinner"
-            android:layout_width="0dp"
+        <!-- Il padding inferiore viene aumentato a runtime dell'altezza della barra di navigazione -->
+        <LinearLayout
+            android:id="@+id/languageBar"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1" />
+            android:background="@color/bar_background"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="6dp">
+
+            <Spinner
+                android:id="@+id/sourceSpinner"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1" />
+
+            <ImageButton
+                android:id="@+id/swapButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/swap_languages"
+                android:src="@drawable/ic_swap" />
+
+            <Spinner
+                android:id="@+id/targetSpinner"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1" />
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>
