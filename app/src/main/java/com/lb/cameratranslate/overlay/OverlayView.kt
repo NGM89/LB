@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -55,6 +56,7 @@ class OverlayView @JvmOverloads constructor(
     private var frozenBitmap: Bitmap? = null
     private val frozenMatrix = Matrix()
     private var outlines: List<FloatArray> = emptyList()
+    private val motion = Matrix()
 
     /** Se true disegna anche i contorni grezzi restituiti dall'OCR, per verificare l'allineamento. */
     var showOutlines: Boolean = false
@@ -64,6 +66,15 @@ class OverlayView @JvmOverloads constructor(
         }
 
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val focusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.WHITE
+        strokeWidth = 2f * resources.displayMetrics.density
+    }
+    private val focusRadius = 36f * resources.displayMetrics.density
+    private var focusX = 0f
+    private var focusY = 0f
+    private var focusStartedAt = 0L
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = Color.RED
@@ -89,6 +100,23 @@ class OverlayView @JvmOverloads constructor(
 
     fun clear() = submit(emptyList())
 
+    /**
+     * Movimento della scena (in coordinate della vista) avvenuto dopo il frame da cui provengono gli item:
+     * viene applicato a item e contorni, così seguono il testo a ogni frame della fotocamera. null = nessuno.
+     */
+    fun setMotion(matrix: Matrix?) {
+        if (matrix == null) motion.reset() else motion.set(matrix)
+        invalidate()
+    }
+
+    /** Mostra per un attimo un cerchio nel punto di messa a fuoco (coordinate della vista). */
+    fun showFocus(x: Float, y: Float) {
+        focusX = x
+        focusY = y
+        focusStartedAt = SystemClock.uptimeMillis()
+        invalidate()
+    }
+
     /** Mostra un frame congelato sotto le traduzioni. */
     fun showFrozen(bitmap: Bitmap, transform: ViewTransform) {
         frozenBitmap = bitmap
@@ -105,6 +133,8 @@ class OverlayView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         frozenBitmap?.let { canvas.drawBitmap(it, frozenMatrix, bitmapPaint) }
+        canvas.save()
+        canvas.concat(motion)
         for (item in items) {
             canvas.save()
             canvas.translate(item.cx, item.cy)
@@ -134,6 +164,25 @@ class OverlayView @JvmOverloads constructor(
                 canvas.drawPath(outlinePath, outlinePaint)
             }
         }
+        canvas.restore()
+        drawFocus(canvas)
+    }
+
+    /** Cerchio che si restringe e svanisce in [FOCUS_ANIMATION_MS]. */
+    private fun drawFocus(canvas: Canvas) {
+        if (focusStartedAt == 0L) return
+        val t = (SystemClock.uptimeMillis() - focusStartedAt) / FOCUS_ANIMATION_MS.toFloat()
+        if (t >= 1f) {
+            focusStartedAt = 0L
+            return
+        }
+        focusPaint.alpha = (255 * (1f - t * t)).toInt()
+        canvas.drawCircle(focusX, focusY, focusRadius * (1.3f - 0.3f * minOf(1f, t * 3f)), focusPaint)
+        postInvalidateOnAnimation()
+    }
+
+    private companion object {
+        const val FOCUS_ANIMATION_MS = 900L
     }
 
     /**
