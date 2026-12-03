@@ -12,4 +12,6 @@
     <string name="outlines_on">Contorni OCR attivi</string>
     <string name="outlines_off">Contorni OCR disattivati</string>
     <string name="status_camera_error">Errore fotocamera: %1$s</string>
+    <string name="torch_on">Accendi torcia</string>
+    <string name="torch_off">Spegni torcia</string>
 </resources>

@@ -41,14 +41,32 @@
         android:layout_gravity="bottom"
         android:orientation="vertical">
 
-        <Button
-            android:id="@+id/freezeButton"
-            android:layout_width="wrap_content"
+        <!-- Pulsante "Blocca" al centro, torcia a destra -->
+        <FrameLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginBottom="16dp"
-            android:minWidth="140dp"
-            android:text="@string/freeze" />
+            android:layout_marginBottom="16dp">
+
+            <Button
+                android:id="@+id/freezeButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:minWidth="140dp"
+                android:text="@string/freeze" />
+
+            <!-- Nascosto se la fotocamera non ha il flash -->
+            <ImageButton
+                android:id="@+id/torchButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_gravity="center_vertical|end"
+                android:layout_marginEnd="24dp"
+                android:background="@drawable/bg_round_button"
+                android:contentDescription="@string/torch_on"
+                android:src="@drawable/ic_flash_off"
+                android:visibility="gone" />
+        </FrameLayout>
 
         <!-- Il padding inferiore viene aumentato a runtime dell'altezza della barra di navigazione -->
         <LinearLayout

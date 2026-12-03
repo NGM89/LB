@@ -50,6 +50,8 @@ object OverlayMapper {
         var angle = Math.toDegrees(atan2((pts[3] - pts[1]).toDouble(), (pts[2] - pts[0]).toDouble())).toFloat()
         if (kotlin.math.abs(angle) < MIN_ANGLE_DEG) angle = 0f // piccole inclinazioni sono rumore dell'OCR
 
+        // Altezza di una riga dell'originale: limite superiore per il font della traduzione.
+        val lineCount = block.text.lines().count { it.isNotBlank() }.coerceAtLeast(1)
         return OverlayView.Item(
             key = block.text,
             cx = cx, cy = cy,
@@ -58,6 +60,7 @@ object OverlayMapper {
             text = translated,
             backgroundColor = background,
             textColor = foreground,
+            maxTextSize = height / lineCount,
         )
     }
 

@@ -35,6 +35,8 @@ class OverlayView @JvmOverloads constructor(
      * @property cx,cy centro del rettangolo
      * @property width,height dimensioni del rettangolo non ruotato
      * @property angleDeg inclinazione del testo in gradi (positivo = orario)
+     * @property maxTextSize dimensione massima del font: circa l'altezza di una riga del testo originale,
+     *   così una traduzione corta non viene ingrandita per riempire un riquadro grande
      */
     data class Item(
         val key: String,
@@ -46,6 +48,7 @@ class OverlayView @JvmOverloads constructor(
         val text: String,
         val backgroundColor: Int,
         val textColor: Int,
+        val maxTextSize: Float = Float.MAX_VALUE,
     )
 
     private var items: List<Item> = emptyList()
@@ -114,7 +117,7 @@ class OverlayView @JvmOverloads constructor(
             canvas.drawRoundRect(rect, cornerRadius, cornerRadius, bgPaint)
 
             textPaint.color = item.textColor
-            val layout = fitText(item.text, item.width, item.height)
+            val layout = fitText(item.text, item.width, item.height, item.maxTextSize)
             canvas.translate(-halfW, -layout.height / 2f)
             layout.draw(canvas)
 
@@ -137,10 +140,10 @@ class OverlayView @JvmOverloads constructor(
      * Cerca (per bisezione) la dimensione di font più grande per cui il testo, mandato a capo
      * sulla larghezza del box, non supera l'altezza del box.
      */
-    private fun fitText(text: String, width: Float, height: Float): StaticLayout {
+    private fun fitText(text: String, width: Float, height: Float, maxSize: Float): StaticLayout {
         val layoutWidth = max(1, width.toInt())
         var lo = minTextSize
-        var hi = max(minTextSize, height)
+        var hi = max(minTextSize, minOf(height, maxSize))
         var bestSize = lo
         repeat(7) {
             val mid = (lo + hi) / 2f
